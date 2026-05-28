@@ -1,0 +1,54 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// 1. 意见台账表：用于二次推送（synchronize）时进行原子级点对点对账核销
+model PrReviewComment {
+  id          String   @id @default(uuid())
+  prNumber    Int
+  filePath    String
+  line        Int
+  body        String   @db.Text
+  ghCommentId String   @unique                  // GitHub 原始评论 ID，用于追加回复
+  fixStatus   String   // "PENDING"（待修复） | "RESOLVED"（已修复核销）
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([prNumber, fixStatus]) // 复合索引加速增量审计核销过程
+}
+
+// 2. 财务总账表：记录 PR 维度的宏观消耗与处理进度
+model CrTaskSummary {
+  prNumber             Int      @id
+  totalChunksProcessed Int      @default(0)      // 累计处理的代码切片数
+  totalCostUSD         Float    @default(0.0)    // 该 PR 累计消耗的 AI 美金成本
+  status               String   // "COMPLETED" | "FAILED"
+  updatedAt            DateTime @updatedAt
+}
+
+// 3. 全全链路审计流水表：黑匣子日志，用于对账、效果复盘、大模型幻觉排查
+model AgentAuditLog {
+  id                 String   @id @default(uuid())
+  prNumber           Int
+  action             String   // "review_new_chunk"（首次并审） | "incremental_audit"（增量对账）
+  agentName          String   // "SecurityAgent" | "LogicAgent" | "PerformanceAgent" | "AuditorAgent"
+  modelName          String   // "google/gemini-2.5-flash" | "openai/gpt-4o" | "qianwen/qwen-max"
+  filePath           String
+  hunkHeader         String
+  promptTokens       Int
+  completionTokens   Int
+  calculatedCostUSD  Float
+  rawOutput          String   @db.Text         // 存储大模型返回的原始 JSON，供架构师复盘
+
+  @@index([prNumber])
+}
